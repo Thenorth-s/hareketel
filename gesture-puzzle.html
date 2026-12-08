@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hareketle Fotoğraf Yapboz</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+.wrap{max-width:960px;margin:0 auto;padding:32px 24px 64px}
+h1{font-size:28px;line-height:32px;margin-bottom:24px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}
+#stage{position:relative;aspect-ratio:16/9;background:#000;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+#stage video,#stage canvas{display:block;width:100%}
+#ov{position:absolute;inset:0;height:100%}
+#count{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:160px;font-weight:500;text-shadow:0 2px 24px rgba(0,0,0,.6);pointer-events:none}
+#status{position:absolute;left:16px;bottom:16px;background:rgba(18,17,15,.82);border:1px solid var(--line);padding:8px 12px;border-radius:8px;font-size:14px;line-height:20px}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .4s}
+.hint{margin:16px 0 32px;color:var(--text2);font-size:16px;line-height:24px}
+#puz{display:none}
+#win{font-size:28px;line-height:32px;color:var(--accent);min-height:32px}
+#info{font:400 14px/20px var(--mono);color:var(--text2);margin:8px 0 16px}
+#board{display:inline-grid;gap:4px;background:var(--deep);padding:4px;border:1px solid var(--line);border-radius:12px;position:relative;touch-action:manipulation}
+.p{background-repeat:no-repeat;cursor:pointer;border:3px solid transparent;border-radius:4px}
+.p.sel{border-color:var(--accent)}.p.ok{border-color:var(--ok);cursor:default}
+#peek{position:absolute;inset:4px;background-size:cover;opacity:0;pointer-events:none;transition:opacity .15s}
+.pbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+</style></head><body>
+<nav class="topbar"><span class="name">Hareketle Fotoğraf Yapboz</span></nav>
+<div class="wrap">
+<h1>Hareketle Fotoğraf Yapboz</h1>
+
+<div class="bar">
+ <label>Kamera: <select id="cam"></select></label>
+ <button onclick="refreshCams(true)" title="Kameraları yeniden tara">↻ Yenile</button>
+ <label>Izgara: <select id="grid"><option value="3">3 × 3</option><option value="4">4 × 4</option><option value="5">5 × 5</option></select></label>
+</div>
+<input type="file" id="file" accept="video/*,image/*" style="display:none">
+
+<div id="cam-view">
+ <div id="stage">
+  <video id="v" playsinline muted></video>
+  <canvas id="ov"></canvas>
+  <div id="count"></div><div id="flash"></div>
+  <div id="status">Başlıyor…</div>
+ </div>
+ <p class="hint">İki elini kaldır, parmaklarını <b>çimdik yapar gibi birleştir</b>, sonra fotoğraf çekmek için <b>parmaklarını açıp şıklat</b>!</p>
+</div>
+
+<div id="puz">
+ <div id="win"></div>
+ <div id="info"></div>
+ <div id="board"><div id="peek"></div></div><div class="pbar">
+ <button id="hint" onmousedown="peek(1)" onmouseup="peek(0)" onmouseleave="peek(0)" ontouchstart="peek(1)" ontouchend="peek(0)">Basılı tut: göz at</button>
+ <button onclick="newShuffle()">Yeniden karıştır</button>
+ <button class="quiet" onclick="retake()">Fotoğrafı yenile</button></div>
+</div>
+
+</div>
+
+<script type="module">
+import {HandLandmarker, FilesetResolver} from './vendor/vision_bundle.mjs';
+const $=id=>document.getElementById(id);
+const v=$('v'),ov=$('ov'),octx=ov.getContext('2d'),camSel=$('cam'),status=t=>$('status').textContent=t;
+let stream=null,fileUrl=null,landmarker=null,mode='cam'; // cam | puzzle
+let PINCH=0.45,OPEN=0.85;           // ratios (thumb-index distance / hand size)
+let g={state:'wait',since:0,armedAt:0,lostAt:0,cdEnd:0};
+
+// ---------- camera picker ----------
+async function refreshCams(ask){
+  try{ if(ask||!camSel.options.length){ const t=await navigator.mediaDevices.getUserMedia({video:true}); t.getTracks().forEach(x=>x.stop()); } }catch(e){status('Kamera engellendi: '+e.name);}
+  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+  const saved=localStorage.getItem('cam')||'';
+  camSel.innerHTML='';
+  devs.forEach((d,i)=>camSel.add(new Option(d.label||('Kamera '+(i+1)),d.deviceId)));
+  camSel.add(new Option('Video dosyası…','__file__'));
+  if([...camSel.options].some(o=>o.value===saved))camSel.value=saved;
+}
+async function startSource(){
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  v.srcObject=null;v.removeAttribute('src');v.loop=false;
+  const id=camSel.value;
+  if(id==='__file__'){$('file').value='';$('file').click();return}
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:id?{exact:id}:undefined,width:{ideal:1280},height:{ideal:720}},audio:false});
+    v.srcObject=stream;await v.play();localStorage.setItem('cam',id);status('Kamera hazır. İki elini göster!');
+  }catch(e){status('Bu kamera açılamadı ('+e.name+'). Başka bir kamera dene.')}
+}
+camSel.onchange=startSource;
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;
+  if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl=URL.createObjectURL(f);
+  if(f.type.startsWith('image/')){status('Hareket için resim kullanılamaz. Bir video seç.');return}
+  v.srcObject=null;v.src=fileUrl;v.loop=true;v.play();status('Video dosyası oynatılıyor');};
+navigator.mediaDevices.addEventListener('devicechange',()=>refreshCams(false));
+
+// ---------- hand detection ----------
+async function initModel(){
+  status('El modeli yükleniyor…');
+  const fs=await FilesetResolver.forVisionTasks('./vendor/wasm');
+  const opts=d=>({baseOptions:{modelAssetPath:'./vendor/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:2,minHandDetectionConfidence:.4,minHandPresenceConfidence:.4,minTrackingConfidence:.4});
+  try{landmarker=await HandLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){landmarker=await HandLandmarker.createFromOptions(fs,opts('CPU'))}
+}
+const dist=(a,b,w,h)=>Math.hypot((a.x-b.x)*w,(a.y-b.y)*h);
+function analyse(res,w,h){ // returns array of {ratio, pt}
+  return (res.landmarks||[]).map(l=>{const size=dist(l[0],l[9],w,h)||1;
+    return {ratio:dist(l[4],l[8],w,h)/size,pt:{x:(l[4].x+l[8].x)/2,y:(l[4].y+l[8].y)/2},l}});
+}
+const HAND_LINES=[[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]];
+function draw(hands,w,h){
+  ov.width=w;ov.height=h;octx.clearRect(0,0,w,h);
+  hands.forEach(H=>{const col=H.ratio<PINCH?'#f2a65a':(H.ratio>OPEN?'#4cc38a':'#aaa398');
+    octx.strokeStyle=col;octx.fillStyle=col;octx.lineWidth=4;
+    HAND_LINES.forEach(f=>{octx.beginPath();f.forEach((i,k)=>{const p=H.l[i];k?octx.lineTo(p.x*w,p.y*h):octx.moveTo(p.x*w,p.y*h)});octx.stroke()});
+    H.l.forEach(p=>{octx.beginPath();octx.arc(p.x*w,p.y*h,5,0,7);octx.fill()});});
+}
+function step(hands,now){
+  const two=hands.length>=2, pinched=two&&hands.every(H=>H.ratio<PINCH), opened=two&&hands.every(H=>H.ratio>OPEN);
+  if(g.state==='wait'){
+    if(pinched){ if(!g.since)g.since=now; if(now-g.since>400){g.state='armed';g.armedAt=now;g.lostAt=now} } else g.since=0;
+    status(two?'İki elinle çimdik yap…':'İki elini göster');
+  }else if(g.state==='armed'){
+    if(pinched)g.lostAt=now;
+    status('Şimdi parmaklarını AÇ!');
+    if(opened){startCountdown(now)}
+    else if(now-g.armedAt>5000||now-g.lostAt>1500){g.state='wait';g.since=0}
+  }
+}
+function startCountdown(now){g.state='count';g.cdEnd=now+3000}
+function tickCount(now){
+  const left=g.cdEnd-now;
+  if(left<=0){$('count').textContent='';capture();return}
+  $('count').textContent=Math.ceil(left/1000);status('Kıpırdama…');
+}
+
+let lastT=-1;
+function loop(){
+  requestAnimationFrame(loop);
+  if(mode!=='cam')return;
+  const now=performance.now();
+  if(g.state==='count'){tickCount(now)}
+  if(!landmarker||v.readyState<2||v.videoWidth===0)return;
+  if(v.currentTime===lastT&&!v.srcObject)return;lastT=v.currentTime;
+  const w=v.videoWidth,h=v.videoHeight;
+  const res=landmarker.detectForVideo(v,now);
+  const hands=analyse(res,w,h);draw(hands,w,h);
+  if(g.state!=='count')step(hands,now);
+}
+
+// ---------- capture ----------
+const shot=document.createElement('canvas');let photoUrl='';
+function capture(){
+  g={state:'wait',since:0,armedAt:0,lostAt:0,cdEnd:0};
+  const w=v.videoWidth,h=v.videoHeight,s=Math.min(w,h),S=720;
+  shot.width=shot.height=S;const c=shot.getContext('2d');
+  c.drawImage(v,(w-s)/2,(h-s)/2,s,s,0,0,S,S);
+  photoUrl=shot.toDataURL('image/jpeg',.9);
+  const f=$('flash');f.style.transition='none';f.style.opacity=1;setTimeout(()=>{f.style.transition='opacity .5s';f.style.opacity=0},40);
+  setTimeout(()=>{mode='puzzle';$('cam-view').style.display='none';$('puz').style.display='block';newShuffle()},600);
+}
+function retake(){mode='puzzle-off';$('puz').style.display='none';$('cam-view').style.display='block';mode='cam';g.state='wait';status('İki elini göster')}
+window.retake=retake;
+
+// ---------- puzzle ----------
+let N=3,perm=[],sel=-1,moves=0,t0=0,timer=null,done=false;
+const board=$('board');
+function size(){return Math.min(560,Math.min(innerWidth-40,innerHeight-260))}
+function newShuffle(){
+  N=+$('grid').value;const T=N*N;
+  do{perm=[...Array(T).keys()];for(let i=T-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[perm[i],perm[j]]=[perm[j],perm[i]]}}
+  while(perm.filter((p,i)=>p===i).length>Math.floor(T/5));
+  sel=-1;moves=0;done=false;$('win').textContent='';
+  clearInterval(timer);t0=Date.now();timer=setInterval(info,500);
+  $('peek').style.backgroundImage=`url(${photoUrl})`;render();info();
+}
+window.newShuffle=newShuffle;
+function render(){
+  const px=size(),cell=Math.floor((px-3*(N-1))/N);
+  [...board.querySelectorAll('.p')].forEach(e=>e.remove());
+  board.style.gridTemplateColumns=`repeat(${N},${cell}px)`;
+  perm.forEach((pc,pos)=>{const d=document.createElement('div');d.className='p'+(pc===pos?' ok':'')+(pos===sel?' sel':'');
+    d.style.width=d.style.height=cell+'px';d.style.backgroundImage=`url(${photoUrl})`;
+    d.style.backgroundSize=`${N*cell}px ${N*cell}px`;
+    d.style.backgroundPosition=`-${(pc%N)*cell}px -${Math.floor(pc/N)*cell}px`;
+    d.onclick=()=>click(pos);board.appendChild(d)});
+}
+function click(pos){
+  if(done||perm[pos]===pos)return;
+  if(sel<0){sel=pos}else if(sel===pos){sel=-1}else{[perm[sel],perm[pos]]=[perm[pos],perm[sel]];sel=-1;moves++;
+    if(perm.every((p,i)=>p===i)){done=true;clearInterval(timer);$('win').textContent=''+Math.round((Date.now()-t0)/1000)+' saniyede ve '+moves+' hamlede çözdünüz'}}
+  render();info();
+}
+function info(){const ok=perm.filter((p,i)=>p===i).length;
+  $('info').textContent=`${Math.round(((done?0:Date.now())-(done?0:t0))/1000)}sn   ·   Hamle: ${moves}   ·   Doğru ${ok}/${N*N}`;
+  if(done)$('info').textContent=`Hamle: ${moves}   ·   Doğru ${N*N}/${N*N}`}
+function peek(on){$('peek').style.opacity=on?.85:0}
+window.peek=peek;
+$('grid').onchange=()=>{if(mode==='puzzle')newShuffle()};
+addEventListener('resize',()=>{if(mode==='puzzle')render()});
+
+// ---------- go ----------
+(async()=>{
+  await refreshCams(true);
+  await startSource();
+  try{await initModel();status('Hazır! İki elini göster')}catch(e){status('El modeli yüklenemedi. Sayfayı yenile (F5), olmazsa start.bat penceresini kontrol et.');console.error(e)}
+  loop();
+})();
+</script></body></html>
