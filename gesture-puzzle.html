@@ -170,7 +170,7 @@ function newShuffle(){
   N=+$('grid').value;const T=N*N;
   do{perm=[...Array(T).keys()];for(let i=T-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[perm[i],perm[j]]=[perm[j],perm[i]]}}
   while(perm.filter((p,i)=>p===i).length>Math.floor(T/5));
-  idleStop();sel=-1;moves=0;done=false;$('win').textContent='';
+  idleStart(10000,40000);sel=-1;moves=0;done=false;$('win').textContent='';
   clearInterval(timer);t0=Date.now();timer=setInterval(info,500);
   $('peek').style.backgroundImage=`url(${photoUrl})`;render();info();
 }
@@ -188,7 +188,7 @@ function render(){
 function click(pos){
   if(done||perm[pos]===pos)return;
   if(sel<0){sel=pos}else if(sel===pos){sel=-1}else{[perm[sel],perm[pos]]=[perm[pos],perm[sel]];sel=-1;moves++;
-    if(perm.every((p,i)=>p===i)){done=true;clearInterval(timer);idleStart();$('win').textContent=''+Math.round((Date.now()-t0)/1000)+' saniyede ve '+moves+' hamlede çözdünüz'}}
+    if(perm.every((p,i)=>p===i)){done=true;clearInterval(timer);idleStart(0,30000);$('win').textContent=''+Math.round((Date.now()-t0)/1000)+' saniyede ve '+moves+' hamlede çözdünüz'}}
   render();info();
 }
 function info(){const ok=perm.filter((p,i)=>p===i).length;
@@ -199,15 +199,16 @@ window.peek=peek;
 $('grid').onchange=()=>{if(mode==='puzzle')newShuffle()};
 addEventListener('resize',()=>{if(mode==='puzzle')render()});
 
-// ---------- boşta kalma: yapboz bitince sağ üstte 30 sn geri sayım başlar; girdi gelirse sıfırlanır, süre dolunca ana ekran ----------
-const IDLE_SHOW=0,IDLE_END=30000;
-let idleT=null,lastInput=0;
-function idleStart(){idleStop();lastInput=Date.now();idleT=setInterval(idleTick,250)}
+// ---------- boşta kalma ----------
+// Yapboz sürerken: 10 sn girdi yoksa sağ üstte sayaç başlar, toplam 40 sn dolunca ana ekrana dönülür (sayaç 30'dan sayar).
+// Yapboz bitince: sayaç hemen 30'dan başlar. Her girdi (fare, dokunma, tuş) süreyi sıfırlar.
+let idleT=null,lastInput=0,idleShow=0,idleEnd=0;
+function idleStart(show,end){idleStop();idleShow=show;idleEnd=end;lastInput=Date.now();idleT=setInterval(idleTick,250)}
 function idleStop(){clearInterval(idleT);idleT=null;$('idle').style.display='none'}
 function idleTick(){
   const t=Date.now()-lastInput;
-  if(t>=IDLE_END){idleStop();retake();return}
-  if(t>=IDLE_SHOW){$('idle').style.display='block';$('idleN').textContent=Math.ceil((IDLE_END-t)/1000)}
+  if(t>=idleEnd){idleStop();retake();return}
+  if(t>=idleShow){$('idle').style.display='block';$('idleN').textContent=Math.ceil((idleEnd-t)/1000)}
   else $('idle').style.display='none'}
 ['pointerdown','pointermove','mousedown','keydown','touchstart','wheel','click'].forEach(ev=>addEventListener(ev,()=>{if(idleT)lastInput=Date.now()},true));
 
