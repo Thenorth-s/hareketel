@@ -14,6 +14,8 @@ h1{font-size:28px;line-height:32px;margin-bottom:24px}
 #flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .4s}
 .hint{margin:16px 0 32px;color:var(--text2);font-size:16px;line-height:24px}
 #puz{display:none}
+#idle{position:fixed;top:16px;right:16px;z-index:10;display:none;background:rgba(18,17,15,.92);border:1px solid var(--accent);border-radius:12px;padding:10px 16px;font:500 16px/24px var(--mono);color:var(--text);box-shadow:0 4px 24px rgba(0,0,0,.5)}
+#idle b{color:var(--accent);font-size:28px;line-height:32px;margin-left:8px}
 #win{font-size:28px;line-height:32px;color:var(--accent);min-height:32px}
 #info{font:400 14px/20px var(--mono);color:var(--text2);margin:8px 0 16px}
 #board{display:inline-grid;gap:4px;background:var(--deep);padding:4px;border:1px solid var(--line);border-radius:12px;position:relative;touch-action:manipulation}
@@ -43,6 +45,7 @@ h1{font-size:28px;line-height:32px;margin-bottom:24px}
  <p class="hint">İki elini kaldır, parmaklarını <b>çimdik yapar gibi birleştir</b>, sonra fotoğraf çekmek için <b>parmaklarını açıp şıklat</b>!</p>
 </div>
 
+<div id="idle">Ana ekrana dönülüyor<b id="idleN"></b></div>
 <div id="puz">
  <div id="win"></div>
  <div id="info"></div>
@@ -153,7 +156,7 @@ function capture(){
   const f=$('flash');f.style.transition='none';f.style.opacity=1;setTimeout(()=>{f.style.transition='opacity .5s';f.style.opacity=0},40);
   setTimeout(()=>{mode='puzzle';$('cam-view').style.display='none';$('puz').style.display='block';newShuffle()},600);
 }
-function retake(){mode='puzzle-off';$('puz').style.display='none';$('cam-view').style.display='block';mode='cam';g.state='wait';status('İki elini göster')}
+function retake(){idleStop();mode='puzzle-off';$('puz').style.display='none';$('cam-view').style.display='block';mode='cam';g.state='wait';status('İki elini göster')}
 window.retake=retake;
 
 // ---------- puzzle ----------
@@ -164,7 +167,7 @@ function newShuffle(){
   N=+$('grid').value;const T=N*N;
   do{perm=[...Array(T).keys()];for(let i=T-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[perm[i],perm[j]]=[perm[j],perm[i]]}}
   while(perm.filter((p,i)=>p===i).length>Math.floor(T/5));
-  sel=-1;moves=0;done=false;$('win').textContent='';
+  idleStop();sel=-1;moves=0;done=false;$('win').textContent='';
   clearInterval(timer);t0=Date.now();timer=setInterval(info,500);
   $('peek').style.backgroundImage=`url(${photoUrl})`;render();info();
 }
@@ -182,7 +185,7 @@ function render(){
 function click(pos){
   if(done||perm[pos]===pos)return;
   if(sel<0){sel=pos}else if(sel===pos){sel=-1}else{[perm[sel],perm[pos]]=[perm[pos],perm[sel]];sel=-1;moves++;
-    if(perm.every((p,i)=>p===i)){done=true;clearInterval(timer);$('win').textContent=''+Math.round((Date.now()-t0)/1000)+' saniyede ve '+moves+' hamlede çözdünüz'}}
+    if(perm.every((p,i)=>p===i)){done=true;clearInterval(timer);idleStart();$('win').textContent=''+Math.round((Date.now()-t0)/1000)+' saniyede ve '+moves+' hamlede çözdünüz'}}
   render();info();
 }
 function info(){const ok=perm.filter((p,i)=>p===i).length;
@@ -192,6 +195,18 @@ function peek(on){$('peek').style.opacity=on?.85:0}
 window.peek=peek;
 $('grid').onchange=()=>{if(mode==='puzzle')newShuffle()};
 addEventListener('resize',()=>{if(mode==='puzzle')render()});
+
+// ---------- boşta kalma: yapboz bitince 20 sn girdi yoksa sağ üstte geri sayım, 60 sn dolunca ana ekran ----------
+const IDLE_SHOW=20000,IDLE_END=60000;
+let idleT=null,lastInput=0;
+function idleStart(){idleStop();lastInput=Date.now();idleT=setInterval(idleTick,250)}
+function idleStop(){clearInterval(idleT);idleT=null;$('idle').style.display='none'}
+function idleTick(){
+  const t=Date.now()-lastInput;
+  if(t>=IDLE_END){idleStop();retake();return}
+  if(t>=IDLE_SHOW){$('idle').style.display='block';$('idleN').textContent=Math.ceil((IDLE_END-t)/1000)}
+  else $('idle').style.display='none'}
+['pointerdown','pointermove','mousedown','keydown','touchstart','wheel','click'].forEach(ev=>addEventListener(ev,()=>{if(idleT)lastInput=Date.now()},true));
 
 // ---------- go ----------
 (async()=>{
