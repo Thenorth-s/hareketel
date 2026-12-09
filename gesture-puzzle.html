@@ -199,8 +199,8 @@ window.peek=peek;
 $('grid').onchange=()=>{if(mode==='puzzle')newShuffle()};
 addEventListener('resize',()=>{if(mode==='puzzle')render()});
 
-// ---------- boşta kalma: yapboz bitince 20 sn girdi yoksa sağ üstte geri sayım, 60 sn dolunca ana ekran ----------
-const IDLE_SHOW=20000,IDLE_END=60000;
+// ---------- boşta kalma: yapboz bitince 20 sn girdi yoksa sağ üstte geri sayım, 30 sn dolunca ana ekran ----------
+const IDLE_SHOW=20000,IDLE_END=30000;
 let idleT=null,lastInput=0;
 function idleStart(){idleStop();lastInput=Date.now();idleT=setInterval(idleTick,250)}
 function idleStop(){clearInterval(idleT);idleT=null;$('idle').style.display='none'}
